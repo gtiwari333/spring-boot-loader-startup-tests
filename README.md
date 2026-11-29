@@ -63,42 +63,46 @@ RUNS=20 JFR_RUNS=5 JVM_OPTS="-Xms256m -Xmx256m" \
 
 ### In short
 
-With the PR, the loader allocates about 23–24% less memory while reading classes at startup than
-4.2.0-RC2. Startup time and GC count don't change.
+With the PR, the loader allocates about 23–26% less memory while reading classes than
+4.2.0-RC2. Startup time doesn't change. In the big app, startup also needs one or two fewer
+young GCs.
 
 - **Inflater buffers:** the buffers the PR resizes (`ZipInflaterInputStream.<init>`) allocate
-  57–60% less during startup (25.7 → 10.4 MB small app, 41.0 → 17.5 MB larger app).
-- **Loader and total:** all allocation in `org.springframework.boot.loader` is 8–9% lower, and
-  total startup allocation is 6–7% lower.
-- **Scaling:** the saving in MB grows with the number of classes loaded (about 15 MB at ~9,700
-  classes, about 23 MB at ~15,200), while the percentage stays about the same.
+  57–60% less during startup (25.7 → 10.4 MB small app, 41.0 → 17.5 MB medium app,
+  100.1 → 42.0 MB big app).
+- **Loader and total:** all allocation in `org.springframework.boot.loader` is 7–9% lower, and
+  total startup allocation is 5–7% lower.
+- **Scaling:** the inflater saving in MB grows with the number of classes loaded (about 15 MB at
+  ~9,700 classes, 23 MB at ~15,200 and 58 MB at ~32,100), while the percentage stays about the
+  same.
 - **Startup and GC:** median startup time is unchanged (1618 vs 1637 ms small, 2621 vs 2613 ms
-  larger), and so is the number of young GCs (7 and 11).
-- **Trade-off:** only 9 of 16,052 class entries (small app) and 65 of 36,359 (larger app) now get
-  a larger buffer, which matches what the JDK's own `ZipFile` does.
+  medium, 7537 vs 7509 ms big). Young GCs are the same for the small and medium apps (7 and 11).
+  In the big app they drop from 20–21 to 19–20 per startup.
+- **Trade-off:** only 9 of 16,052 class entries (small app), 65 of 36,359 (medium) and 234 of
+  168,179 (big) now get a larger buffer, which matches what the JDK's own `ZipFile` does.
 
-The gain is less short-lived memory churn during class loading. It could start to save a GC with
-smaller heaps or apps that load more classes, but it isn't a startup-time improvement at a 256 MB
-heap.
+The gain is less short-lived memory churn during class loading. At ~32,000 classes on a 256 MB
+heap it starts to save a GC or two, but it isn't a startup-time improvement.
 
-### Summary: small vs larger app
+### Summary: small, medium and big app
 
-| | Small app (rc2 → pr) | change | Larger app (rc2 → pr) | change |
-|---|---|---|---|---|
-| nested jars / class entries | 55 / 16,052 | | 116 / 36,359 | |
-| classes loaded at startup | ~9,700 | | ~15,190 | |
-| **micro:** bytes allocated reading all classes | 147.1 → 111.7 MB | **-24%** | 347.1 → 269.0 MB | **-23%** |
-| **micro:** predicted inflater input buffers | 59.8 → 24.1 MB | -60% | 139.9 → 53.9 MB | -61% |
-| **jfr:** `ZipInflaterInputStream.<init>` | 25.7 → 10.4 MB | **-60%** | 41.0 → 17.5 MB | **-57%** |
-| **jfr:** stacks in `org.springframework.boot.loader` | 183.0 → 167.6 MB | -8% | 302.3 → 274.9 MB | -9% |
-| **jfr:** total sampled | 244.6 → 229.8 MB | -6% | 386.8 → 360.2 MB | -7% |
-| **jfr:** young GCs | 7 → 7 | same | 11 → 11 | same |
-| **startup:** median (10 runs, no JFR) | 1618 → 1637 ms | same | 2621 → 2613 ms | same |
+The medium app is the earlier, smaller `pom-big.xml` (in git history before this change). It
+isn't in the working tree anymore, but its results are kept here to show how the saving scales.
 
-
+| | Small app (rc2 → pr) | change | Medium app (rc2 → pr) | change | Big app (rc2 → pr) | change |
+|---|---|---|---|---|---|---|
+| nested jars / class entries | 55 / 16,052 | | 116 / 36,359 | | 440 / 168,179 | |
+| classes loaded at startup | ~9,700 | | ~15,190 | | ~32,100 | |
+| **micro:** bytes allocated reading all classes | 147.1 → 111.7 MB | **-24%** | 347.1 → 269.0 MB | **-23%** | 1655.1 → 1216.6 MB | **-26%** |
+| **micro:** predicted inflater input buffers | 59.8 → 24.1 MB | -60% | 139.9 → 53.9 MB | -61% | 653.2 → 244.6 MB | -63% |
+| **jfr:** `ZipInflaterInputStream.<init>` | 25.7 → 10.4 MB | **-60%** | 41.0 → 17.5 MB | **-57%** | 100.1 → 42.0 MB | **-58%** |
+| **jfr:** stacks in `org.springframework.boot.loader` | 183.0 → 167.6 MB | -8% | 302.3 → 274.9 MB | -9% | 952.7 → 886.2 MB | -7% |
+| **jfr:** total sampled | 244.6 → 229.8 MB | -6% | 386.8 → 360.2 MB | -7% | 1235.8 → 1172.8 MB | -5% |
+| **jfr:** young GCs | 7 → 7 | same | 11 → 11 | same | 21 → 19 | -1 to -2 |
+| **startup:** median (10 runs, no JFR) | 1618 → 1637 ms | same | 2621 → 2613 ms | same | 7537 → 7509 ms | same |
 
 The saving in MB grows with the number of classes loaded, while the percentage stays roughly
-constant. Startup time and GC count don't change measurably at this heap size.
+constant. Startup time doesn't change measurably at this heap size.
 
 ### Small app (`pom.xml`, `./run-all.sh <clone>`: jdbc, security, webmvc, actuator, h2)
 
@@ -126,28 +130,40 @@ compressed <= 64 KiB: 8 KiB -> up to 64 KiB).
 
 **startup (10 runs, no JFR)** – median 1618 ms (rc2) vs 1637 ms (pr): no measurable difference.
 
-### Larger app (`pom-big.xml`, `./run-all.sh <clone> big`: adds data-jpa, data-rest, thymeleaf, brave tracing, prometheus, restclient, datasource-micrometer)
+### Big app (`pom-big.xml`, `./run-all.sh <clone> big`: ~70 starters)
 
-116 nested jars, 36,359 deflated class entries (148.1 MB uncompressed / 54.5 MB compressed),
-~15,190 classes loaded at startup. Raw output: `results/20261109-114411`.
+Nearly every non-test Spring Boot starter that can coexist in one app: data stores (JPA, JDBC,
+Mongo, Redis, Neo4j, Elasticsearch, Couchbase, Cassandra, LDAP), messaging (Kafka, Rabbit, Pulsar,
+JMS, ActiveMQ, Artemis), Batch, Quartz, Integration, GraphQL, gRPC, WebFlux, Jersey, web services,
+WebSocket, RSocket, OAuth2, Flyway, Liquibase, jOOQ, OpenTelemetry, Zipkin, Hazelcast, the template
+engines and JSON libraries, plus the extras from the earlier medium app. Left out: test starters,
+alternatives (Jetty, Log4j2), `security-saml2` (OpenSAML isn't on Maven Central) and R2DBC (it
+disables the JDBC `DataSource`). Cassandra's auto-configuration is excluded in
+`application.properties` because it connects at startup; its jars are still in the app.
+
+338 MB fat jar, 440 nested jars, 168,179 deflated class entries (684.9 MB uncompressed /
+246.9 MB compressed), ~32,100 classes loaded at startup. Raw output: `results/20261109-200915`.
 
 **micro (exact)**
 
 | | rc2 | pr | change |
 |---|---|---|---|
-| bytes allocated reading all classes | 347.1 MB | 269.0 MB | **-78.1 MB (-23%)** |
-| predicted inflater input buffers | 139.9 MB | 53.9 MB | -86.0 MB (-61%) |
+| bytes allocated reading all classes | 1655.1 MB | 1216.6 MB | **-438.5 MB (-26%)** |
+| predicted inflater input buffers | 653.2 MB | 244.6 MB | -408.7 MB (-63%) |
 
-65 of 36,359 entries get a larger buffer. Between JVM runs this figure varies by a few MB
-(earlier runs: 355 MB vs 259–269 MB).
+234 of 168,179 entries get a larger buffer.
 
 **jfr (avg of 5 startups)**
 
 | | rc2 | pr | change |
 |---|---|---|---|
-| `ZipInflaterInputStream.<init>` | 41.0 MB | 17.5 MB | **-57%** |
-| stacks in `org.springframework.boot.loader` | 302.3 MB | 274.9 MB | -9% |
-| total sampled | 386.8 MB | 360.2 MB | -7% |
-| young GCs | 11 | 11 | same |
+| `ZipInflaterInputStream.<init>` | 100.1 MB | 42.0 MB | **-58%** |
+| stacks in `org.springframework.boot.loader` | 952.7 MB | 886.2 MB | -7% |
+| total sampled | 1235.8 MB | 1172.8 MB | -5% |
+| young GCs | 21 (20–21 per run) | 19 (19–20 per run) | -1 to -2 |
+| GC pause total | 83.7 ms | 80.3 ms | -4% |
 
-**startup (10 runs, no JFR)** – median 2621 ms (rc2) vs 2613 ms (pr): no measurable difference.
+**startup (10 runs, no JFR)** – median 7537 ms (rc2) vs 7509 ms (pr): no measurable difference.
+Means are 7993 vs 8438 ms, pulled up by a few slow outliers (max 12.3 s and 16.1 s).
+
+The medium app's raw output (the earlier `pom-big.xml`) is in `results/20261109-114411`.

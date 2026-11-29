@@ -2,7 +2,7 @@
 # Builds both loaders and app variants, then runs the benchmark.
 # Usage: ./run-all.sh <path-to-spring-boot-clone> [small|big]
 #   small  sample-app/pom.xml      (default)
-#   big    sample-app/pom-big.xml  (more starters, ~2x the nested jars)
+#   big    sample-app/pom-big.xml  (~70 starters, ~440 nested jars, ~340 MB)
 set -euo pipefail
 cd "$(dirname "$0")"
 usage() { echo "usage: $0 <path-to-spring-boot-clone> [small|big]" >&2; exit 1; }
